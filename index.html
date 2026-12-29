@@ -1,0 +1,568 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Catch The Fruit</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;
+ background:#17252b;
+ display:flex;
+ justify-content:center;
+ align-items:center;
+ height:100vh;
+ overflow:hidden;
+ font-family:Arial,sans-serif;
+}
+#game{
+ position:relative;
+ width:min(100vw,450px);
+ height:min(100vh,800px);
+ overflow:hidden;
+}
+canvas{
+ display:block;
+ width:100%;
+ height:100%;
+ touch-action:none;
+}
+.hud{
+ position:absolute;
+ top:15px;
+ left:12px;
+ right:12px;
+ display:flex;
+ justify-content:space-between;
+ pointer-events:none;
+}
+.hud div{
+ background:#17382ddd;
+ color:white;
+ padding:12px;
+ border-radius:12px;
+ font-weight:bold;
+}
+.screen{
+ position:absolute;
+ inset:0;
+ background:#10251d99;
+ display:flex;
+ justify-content:center;
+ align-items:center;
+}
+.hidden{display:none!important}
+.panel{
+ width:85%;
+ padding:28px 18px;
+ background:#fff9e9;
+ border:4px solid #d6a44a;
+ border-radius:20px;
+ text-align:center;
+ box-shadow:0 10px 30px #0005;
+}
+.panel h1{color:#38713d}
+.panel p{color:#405347;line-height:1.5}
+button{
+ border:0;
+ border-radius:12px;
+ background:#43a64f;
+ color:white;
+ padding:14px 28px;
+ font-size:18px;
+ font-weight:bold;
+ cursor:pointer;
+}
+</style>
+</head>
+<body>
+
+<div id="game">
+<canvas id="canvas" width="450" height="800"></canvas>
+
+<div class="hud">
+ <div id="score">SCORE: 0</div>
+ <div id="lives">❤️ ❤️ ❤️</div>
+</div>
+
+<div class="screen" id="startScreen">
+ <div class="panel">
+  <h1>🍎 CATCH THE FRUIT</h1>
+  <p>Move your basket and catch the falling fruits!</p>
+  <button id="startBtn">START GAME</button>
+ </div>
+</div>
+
+<div class="screen hidden" id="endScreen">
+ <div class="panel">
+  <h1>GAME OVER</h1>
+  <p id="result">Your score: 0</p>
+  <button id="restartBtn">PLAY AGAIN</button>
+ </div>
+</div>
+</div>
+
+<script>
+"use strict";
+
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+
+const W=450;
+const H=800;
+
+let running=false;
+let score=0;
+let lives=3;
+let basketX=225;
+let targetX=225;
+let fruits=[];
+let particles=[];
+let elapsed=0;
+let spawnTimer=0;
+let lastTime=0;
+let animationId=0;
+let best=0;
+
+try{
+ best=Number(localStorage.getItem("fruitBest"))||0;
+}catch(e){best=0;}
+
+function random(min,max){
+ return min+Math.random()*(max-min);
+}
+
+function clamp(v,min,max){
+ return Math.max(min,Math.min(max,v));
+}
+
+function background(){
+ const sky=ctx.createLinearGradient(0,0,0,800);
+ sky.addColorStop(0,"#9ed6e8");
+ sky.addColorStop(.55,"#d8e7ce");
+ sky.addColorStop(1,"#789a62");
+ ctx.fillStyle=sky;
+ ctx.fillRect(0,0,W,H);
+
+ // Hills
+ ctx.fillStyle="#789e79";
+ ctx.beginPath();
+ ctx.moveTo(0,390);
+ ctx.quadraticCurveTo(100,260,220,380);
+ ctx.quadraticCurveTo(330,270,450,390);
+ ctx.lineTo(450,800);
+ ctx.lineTo(0,800);
+ ctx.fill();
+
+ ctx.fillStyle="#63875c";
+ ctx.beginPath();
+ ctx.moveTo(0,460);
+ ctx.quadraticCurveTo(150,350,290,450);
+ ctx.quadraticCurveTo(370,370,450,440);
+ ctx.lineTo(450,800);
+ ctx.lineTo(0,800);
+ ctx.fill();
+
+ // Trees
+ for(let i=0;i<7;i++){
+  const x=i*75-10;
+  const y=400+(i%2)*30;
+  ctx.fillStyle="#654b31";
+  ctx.fillRect(x,y,12,65);
+  ctx.fillStyle="#397647";
+  ctx.beginPath();
+  ctx.arc(x+6,y-15,32,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle="#57945c";
+  ctx.beginPath();
+  ctx.arc(x-7,y-25,17,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ // Ground
+ ctx.fillStyle="#789d59";
+ ctx.fillRect(0,490,450,310);
+
+ // Grass details
+ ctx.strokeStyle="#ffffff22";
+ for(let i=0;i<35;i++){
+  const x=(i*79)%450;
+  const y=500+(i*43)%290;
+  ctx.beginPath();
+  ctx.moveTo(x,y);
+  ctx.lineTo(x+12,y-4);
+  ctx.stroke();
+ }
+}
+
+function makeGradient(x,y,r,colors){
+ const g=ctx.createRadialGradient(
+  x-r*.35,y-r*.4,2,x,y,r*1.2
+ );
+ for(let i=0;i<colors.length;i++){
+  g.addColorStop(i/(colors.length-1),colors[i]);
+ }
+ return g;
+}
+
+function apple(x,y,r){
+ ctx.save();
+ ctx.translate(x,y);
+
+ ctx.fillStyle="#0003";
+ ctx.beginPath();
+ ctx.ellipse(2,r*.85,r*.8,r*.2,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle=makeGradient(x,y,r,[
+  "#ffd0b9","#f53b25","#a80012"
+ ]);
+
+ ctx.beginPath();
+ ctx.moveTo(0,-r*.55);
+ ctx.bezierCurveTo(-r*1.2,-r*1.2,-r*1.3,r*.3,-r*.65,r*.8);
+ ctx.quadraticCurveTo(0,r*1.2,r*.65,r*.8);
+ ctx.bezierCurveTo(r*1.3,r*.3,r*1.2,-r*1.2,0,-r*.55);
+ ctx.fill();
+
+ ctx.strokeStyle="#70401e";
+ ctx.lineWidth=3;
+ ctx.beginPath();
+ ctx.moveTo(0,-r*.55);
+ ctx.lineTo(4,-r*1.05);
+ ctx.stroke();
+
+ ctx.fillStyle="#448c3d";
+ ctx.beginPath();
+ ctx.ellipse(12,-r*.95,12,5,-.5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#ffffff88";
+ ctx.beginPath();
+ ctx.ellipse(-r*.35,-r*.2,4,10,-.3,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+function orange(x,y,r){
+ ctx.save();
+ ctx.translate(x,y);
+
+ ctx.fillStyle="#0003";
+ ctx.beginPath();
+ ctx.ellipse(2,r*.85,r*.8,r*.2,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle=makeGradient(x,y,r,[
+  "#ffe9a9","#ff9d20","#d65a00"
+ ]);
+
+ ctx.beginPath();
+ ctx.arc(0,0,r,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#438d3f";
+ ctx.beginPath();
+ ctx.ellipse(10,-r*.9,11,5,-.5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle="#ffffff66";
+ ctx.beginPath();
+ ctx.ellipse(-r*.35,-r*.35,5,9,-.4,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+function strawberry(x,y,r){
+ ctx.save();
+ ctx.translate(x,y);
+
+ ctx.fillStyle="#0003";
+ ctx.beginPath();
+ ctx.ellipse(0,r*.85,r*.65,r*.2,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle=makeGradient(x,y,r,[
+  "#ffb0a0","#e72d46","#9c0b26"
+ ]);
+
+ ctx.beginPath();
+ ctx.moveTo(-r*.75,-r*.4);
+ ctx.quadraticCurveTo(-r*1.1,r*.3,0,r);
+ ctx.quadraticCurveTo(r*1.1,r*.3,r*.75,-r*.4);
+ ctx.quadraticCurveTo(0,-r*1.2,-r*.75,-r*.4);
+ ctx.fill();
+
+ ctx.fillStyle="#ffe9a0";
+ for(let i=0;i<10;i++){
+  const a=i*2.4;
+  const xx=Math.cos(a)*r*.48;
+  const yy=Math.sin(a)*r*.42;
+  ctx.beginPath();
+  ctx.ellipse(xx,yy,1.5,3,0,0,Math.PI*2);
+  ctx.fill();
+ }
+
+ ctx.fillStyle="#398442";
+ for(let i=0;i<5;i++){
+  ctx.save();
+  ctx.rotate(i*1.25);
+  ctx.beginPath();
+  ctx.ellipse(0,-r*.8,5,10,0,0,Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+ }
+
+ ctx.restore();
+}
+
+function banana(x,y,r){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(-.3);
+
+ ctx.fillStyle="#0003";
+ ctx.beginPath();
+ ctx.ellipse(0,r*.7,r,r*.18,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.lineCap="round";
+ ctx.strokeStyle="#c18a1e";
+ ctx.lineWidth=r*.5;
+ ctx.beginPath();
+ ctx.arc(0,-r*.2,r*.8,.1,Math.PI-.1);
+ ctx.stroke();
+
+ ctx.strokeStyle="#ffdc43";
+ ctx.lineWidth=r*.34;
+ ctx.beginPath();
+ ctx.arc(0,-r*.2,r*.8,.1,Math.PI-.1);
+ ctx.stroke();
+
+ ctx.restore();
+}
+
+function drawFruit(f){
+ if(f.type===0)apple(f.x,f.y,f.r);
+ else if(f.type===1)orange(f.x,f.y,f.r);
+ else if(f.type===2)strawberry(f.x,f.y,f.r);
+ else banana(f.x,f.y,f.r);
+}
+
+function basket(){
+ const x=basketX;
+ const y=690;
+
+ ctx.fillStyle="#0004";
+ ctx.beginPath();
+ ctx.ellipse(x,y+65,76,16,0,0,Math.PI*2);
+ ctx.fill();
+
+ const wood=ctx.createLinearGradient(x-65,y,x+65,y+65);
+ wood.addColorStop(0,"#edb66b");
+ wood.addColorStop(.5,"#a75c29");
+ wood.addColorStop(1,"#6d381c");
+
+ ctx.fillStyle=wood;
+ ctx.beginPath();
+ ctx.moveTo(x-65,y);
+ ctx.lineTo(x+65,y);
+ ctx.lineTo(x+52,y+58);
+ ctx.quadraticCurveTo(x,y+75,x-52,y+58);
+ ctx.closePath();
+ ctx.fill();
+
+ // Basket weave
+ ctx.strokeStyle="#f2c27d";
+ ctx.lineWidth=4;
+
+ for(let i=0;i<4;i++){
+  const yy=y+13+i*12;
+  ctx.beginPath();
+  ctx.moveTo(x-60,yy);
+  ctx.quadraticCurveTo(x,yy+8,x+60,yy);
+  ctx.stroke();
+ }
+
+ for(let i=-2;i<=2;i++){
+  ctx.beginPath();
+  ctx.moveTo(x+i*22,y+5);
+  ctx.lineTo(x+i*18,y+58);
+  ctx.stroke();
+ }
+
+ // Rim
+ ctx.fillStyle="#edb66b";
+ ctx.beginPath();
+ ctx.ellipse(x,y,68,14,0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.strokeStyle="#75421f";
+ ctx.lineWidth=3;
+ ctx.stroke();
+}
+
+function spawnFruit(){
+ fruits.push({
+  x:random(35,415),
+  y:-40,
+  r:random(19,24),
+  type:Math.floor(Math.random()*4),
+  speed:random(190,260)+elapsed*4,
+  caught:false
+ });
+}
+
+function burst(x,y){
+ for(let i=0;i<10;i++){
+  particles.push({
+   x:x,y:y,
+   vx:random(-120,120),
+   vy:random(-150,10),
+   life:random(.3,.65)
+  });
+ }
+}
+
+function drawParticles(dt){
+ for(const p of particles){
+  p.x+=p.vx*dt;
+  p.y+=p.vy*dt;
+  p.vy+=250*dt;
+  p.life-=dt;
+
+  ctx.globalAlpha=Math.max(0,p.life);
+  ctx.fillStyle="#ffdb51";
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,4,0,Math.PI*2);
+  ctx.fill();
+ }
+ ctx.globalAlpha=1;
+ particles=particles.filter(p=>p.life>0);
+}
+
+function update(dt){
+ elapsed+=dt;
+
+ basketX+=(targetX-basketX)*Math.min(1,dt*12);
+
+ spawnTimer-=dt;
+ if(spawnTimer<=0){
+  spawnFruit();
+  spawnTimer=Math.max(.35,1-elapsed*.007);
+ }
+
+ for(const f of fruits){
+  f.y+=f.speed*dt;
+
+  if(
+   f.y+f.r>685 &&
+   f.y-f.r<745 &&
+   Math.abs(f.x-basketX)<65
+  ){
+   f.caught=true;
+   score+=f.type===2?15:10;
+   burst(f.x,f.y);
+  }
+
+  if(f.y>820&&!f.caught){
+   f.caught=true;
+   lives--;
+  }
+ }
+
+ fruits=fruits.filter(f=>!f.caught);
+
+ document.getElementById("score").textContent="SCORE: "+score;
+ document.getElementById("lives").textContent="❤️ ".repeat(Math.max(0,lives));
+
+ if(lives<=0)gameOver();
+}
+
+function draw(dt){
+ background();
+
+ for(const f of fruits)drawFruit(f);
+
+ basket();
+ drawParticles(dt);
+}
+
+function loop(now){
+ if(!running)return;
+
+ const dt=Math.min((now-lastTime)/1000,.04);
+ lastTime=now;
+
+ update(dt);
+ draw(dt);
+
+ if(running){
+  animationId=requestAnimationFrame(loop);
+ }
+}
+
+function startGame(){
+ score=0;
+ lives=3;
+ elapsed=0;
+ spawnTimer=.3;
+ basketX=225;
+ targetX=225;
+ fruits=[];
+ particles=[];
+
+ running=true;
+
+ document.getElementById("startScreen").classList.add("hidden");
+ document.getElementById("endScreen").classList.add("hidden");
+
+ cancelAnimationFrame(animationId);
+
+ lastTime=performance.now();
+ animationId=requestAnimationFrame(loop);
+}
+
+function gameOver(){
+ running=false;
+
+ if(score>best){
+  best=score;
+  try{
+   localStorage.setItem("fruitBest",String(best));
+  }catch(e){}
+ }
+
+ document.getElementById("result").textContent=
+  "Score: "+score+" | Best: "+best;
+
+ document.getElementById("endScreen").classList.remove("hidden");
+}
+
+function moveBasket(e){
+ const rect=canvas.getBoundingClientRect();
+ const x=(e.clientX-rect.left)*W/rect.width;
+ targetX=clamp(x,75,375);
+}
+
+canvas.addEventListener("pointerdown",moveBasket);
+canvas.addEventListener("pointermove",function(e){
+ if(e.buttons||e.pointerType==="touch"){
+  moveBasket(e);
+ }
+});
+
+document.getElementById("startBtn").addEventListener("click",startGame);
+document.getElementById("restartBtn").addEventListener("click",startGame);
+
+// First screen
+background();
+basket();
+
+</script>
+</body>
+</html>
